@@ -65,3 +65,13 @@ eval $(singlestore-auth-helper --env-status=STATUS --env-name=TOKEN)
 echo $TOKEN
 eyJhbGcibW9zc0BzaW5nbGVzdG9yZS5jb20iLCJhdWQiOlsiZW5naW5lIiwiIXBvcnRhbCJdLCJleHAiOjE
 ```
+
+## Read-only tokens for agents
+
+To give a token to an agent or other automation that should not be able to make changes, add the `--read-only` flag:
+
+```sh
+singlestore-auth-helper --read-only --baseURL <url>
+```
+
+This asks the portal for a read-only token by adding `readOnly=true` to the URL. The helper then checks the `readOnly` claim of the token it receives. If the token is not marked read-only (for example, because that portal endpoint does not support read-only tokens), the helper rejects it and writes no token to stdout (with `--env-status`, the status is `1`), so a writable token is never handed out by mistake.

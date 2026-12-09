@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,7 +90,31 @@ func TestAuthHelperDefault(t *testing.T) {
 	})
 }
 
-func testAuthHelper(t *testing.T, format string, httpError int, expectedUsername string, baseClaims jwt.MapClaims) {
+func TestAuthHelperReadOnly(t *testing.T) {
+	t.Run("read-only token accepted", func(t *testing.T) {
+		testAuthHelper(t, "json", 0, "foo", jwt.MapClaims{
+			"email":    "foo@example.com",
+			"sub":      "foo",
+			"readOnly": true,
+		}, "--read-only")
+	})
+	t.Run("writable token rejected", func(t *testing.T) {
+		testAuthHelper(t, "jwt", 400, "", jwt.MapClaims{
+			"email": "foo@example.com",
+			"sub":   "foo",
+		}, "--read-only")
+	})
+	t.Run("explicitly writable token rejected", func(t *testing.T) {
+		testAuthHelper(t, "jwt", 400, "", jwt.MapClaims{
+			"email":    "foo@example.com",
+			"sub":      "foo",
+			"readOnly": false,
+		}, "--read-only")
+	})
+}
+
+func testAuthHelper(t *testing.T, format string, httpError int, expectedUsername string, baseClaims jwt.MapClaims, extraArgs ...string) {
+	wantReadOnly := slices.Contains(extraArgs, "--read-only")
 	dir, err := os.MkdirTemp("", "ahtest")
 	require.NoError(t, err, "mktmp")
 	//nolint:errcheck // ignore error from RemoveAll
@@ -133,7 +158,7 @@ mv %s/.args.$$ %s/args.$$
 					if err != nil {
 						watchResults <- err
 					} else {
-						watchResults <- fakeBrowser(t, string(raw), baseClaims, httpError)
+						watchResults <- fakeBrowser(t, string(raw), baseClaims, httpError, wantReadOnly)
 					}
 					return
 				}
@@ -168,6 +193,7 @@ mv %s/.args.$$ %s/args.$$
 		if format != "" {
 			args = append(args, "-o", format)
 		}
+		args = append(args, extraArgs...)
 		main2(&buf, lockedGetConfig(args...))
 
 		var output AuthHelperOutput
@@ -235,7 +261,7 @@ func lockedGetConfig(args ...string) configData {
 	return getConfig()
 }
 
-func fakeBrowser(t *testing.T, us string, claims jwt.MapClaims, httpError int) error {
+func fakeBrowser(t *testing.T, us string, claims jwt.MapClaims, httpError int, wantReadOnly bool) error {
 	us = strings.TrimSuffix(us, "\n")
 	t.Logf("Browser invoked with %s", us)
 	config := lockedGetConfig()
@@ -250,6 +276,14 @@ func fakeBrowser(t *testing.T, us string, claims jwt.MapClaims, httpError int) e
 	returnTo := u.Query().Get("returnTo")
 	if returnTo == "" {
 		return fmt.Errorf("no returnTo in URL %s", us)
+	}
+
+	wantReadOnlyParam := ""
+	if wantReadOnly {
+		wantReadOnlyParam = "true"
+	}
+	if got := u.Query().Get("readOnly"); got != wantReadOnlyParam {
+		return fmt.Errorf("readOnly in URL %s is %q, want %q", us, got, wantReadOnlyParam)
 	}
 
 	claims["exp"] = time.Now().Add(time.Hour).Unix()

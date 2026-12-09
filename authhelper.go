@@ -42,6 +42,7 @@ type configData struct {
 	EnvName       string   `flag:"env-name" help:"the name of the environment variable to receive the token"`
 	EnvStatus     string   `flag:"env-status" help:"the name of the environment variable to receive the exit status"`
 	Debug         bool     `flag:"debug d" help:"print the recevied claims"`
+	ReadOnly      bool     `flag:"read-only" help:"request a read-only token (for example, for use by agents); fails if the returned token is not marked read-only"`
 	parsedTimeout time.Duration
 }
 
@@ -110,6 +111,9 @@ func main2(stdout io.Writer, config configData) {
 	if len(config.Databases) != 0 {
 		values["db"] = config.Databases
 	}
+	if config.ReadOnly {
+		values["readOnly"] = []string{"true"}
+	}
 	url := config.BaseURL + "?" + values.Encode()
 	err := browser.OpenURL(url)
 	if err != nil {
@@ -140,6 +144,7 @@ type Claims struct {
 	jwt.RegisteredClaims
 	Email    string `json:"email"`
 	Username string `json:"username"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 func (c Claims) Valid() error {
@@ -207,6 +212,12 @@ func handle(w http.ResponseWriter, r *http.Request, svr *httptest.Server, stdout
 	if err := claims.Valid(); err != nil {
 		log.Printf("Could not parse claims: %s\n", err)
 		http.Error(w, "could not parse claims: "+err.Error(), 400)
+		return false, 1
+	}
+	// Fail closed: if the portal ignored the read-only request, don't hand out a writable token.
+	if config.ReadOnly && !claims.ReadOnly {
+		log.Printf("Read-only token requested but the received token is not read-only\n")
+		http.Error(w, "read-only token requested but the received token is not read-only; this portal endpoint may not support read-only tokens", 400)
 		return false, 1
 	}
 	var username string
